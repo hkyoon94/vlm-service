@@ -1,0 +1,7 @@
+{
+    "triton_url": "triton:8001",
+    "model": {
+        "path": "HuggingFaceTB/SmolVLM-256M-Instruct",
+        "name": "SmolVLM-256M-Instruct"
+    }
+}

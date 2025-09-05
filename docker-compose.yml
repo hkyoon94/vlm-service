@@ -1,0 +1,107 @@
+services:
+  
+  triton:
+    image: triton-py3-torch-transformers-flashattn
+    container_name: triton
+    shm_size: "8g"
+    build:
+      context: .
+      dockerfile: ./service/Dockerfile
+    gpus: all
+    volumes:
+      - ./service:/service
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+      - "8002:8002"
+    environment:
+      - PYTHONPATH=/
+    working_dir: "/"
+    networks:
+      - monitoring
+    command:
+      - "tritonserver"
+      - "--model-repository=/service/model-repository"
+      - "--allow-metrics=true"
+      - "--metrics-port=8002"
+      - "--metrics-interval-ms=2000"
+      # - "--log-error=1"
+      - "--log-verbose=1"
+
+
+  app-deps:  # for app dependencies only
+    image: py3-fastapi-torch-transformers
+    build:
+      context: .
+      dockerfile: ./app/Dockerfile.deps
+
+  app:
+    image: py3-fastapi-torch-transformers-withsource
+    container_name: app
+    build:
+      context: .
+      dockerfile: ./app/Dockerfile
+      args:
+        DEPS_IMAGE: py3-fastapi-torch-transformers
+    working_dir: "/app"
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+      - ENABLE_METRICS=1
+    ports:
+      - "5000:5000"
+    networks:
+      - monitoring
+    depends_on:
+      - app-deps
+    command: >
+      uv run /app/src/main.py
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    networks:
+      - monitoring
+    depends_on:
+      - triton
+      - app
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - ./monitoring/grafana:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - monitoring
+    depends_on:
+      - prometheus
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:rw
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    ports:
+      - "8080:8080"
+    networks:
+      - monitoring
+
+networks:
+  monitoring:
+    driver: bridge

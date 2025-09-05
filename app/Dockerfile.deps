@@ -1,0 +1,20 @@
+# Dockerfile building the base image of app without source codes.
+
+FROM python:3.12-slim AS deps
+
+RUN pip install --upgrade pip
+RUN pip install uv
+
+RUN mkdir -p /app
+COPY ./config.json /config.json
+COPY ./app/pyproject.toml /app/pyproject.toml
+COPY ./app/uv.lock /app/uv.lock
+COPY ./app/processor_pull.py /app/processor_pull.py
+
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,source=./app/pyproject.toml,target=/app/pyproject.toml,ro \
+    --mount=type=bind,source=./app/uv.lock,target=/app/uv.lock,ro \
+    uv sync --locked --no-install-project
+
+RUN uv run processor_pull.py

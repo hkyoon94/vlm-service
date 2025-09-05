@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>VLM QA</title>
+  <style>
+    body {
+        font-family: sans-serif;
+        margin: 20px;
+    }
+    .tagline {
+        color: #555;
+        margin: 4px 0 18px 0;
+        font-size: 0.95rem;
+    }
+    .toolbar {
+        display: flex;
+        gap: 8px;
+        align-items:
+        center;
+        margin-bottom: 12px;
+    }
+    #output {
+        border: 1px solid #ccc;
+        padding: 10px;
+        height: 500px;
+        overflow-y: scroll;
+        white-space: pre-wrap;
+    }
+    #imagePreview {
+        max-width: 100%;
+        max-height: 300px;
+        margin-top: 10px;
+    }
+    button {
+        padding: 6px 10px;
+    }
+    button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+  </style>
+</head>
+<body>
+  <h2>VLM QA</h2>
+  <div class="tagline">Ask anything about the picture you uploaded.</div>
+
+  <label>Upload Image:</label><br>
+  <input type="file" id="imageInput" accept="image/*"><br><br>
+
+  <img id="imagePreview" src="" alt="Image preview" style="display:none;"><br><br>
+
+  <label>Prompt (English only!):</label><br>
+  <textarea id="promptInput" rows="3" cols="50"></textarea><br><br>
+
+  <div class="toolbar">
+    <button id="generateBtn">Generate</button>
+    <button id="cancelBtn" disabled>Cancel</button>
+  </div>
+
+  <h3>Output:</h3>
+  <div id="output"></div>
+
+  <script>
+    const outputDiv   = document.getElementById("output");
+    const imageInput  = document.getElementById("imageInput");
+    const imagePreview= document.getElementById("imagePreview");
+    const generateBtn = document.getElementById("generateBtn");
+    const cancelBtn   = document.getElementById("cancelBtn");
+
+    let currentJobId = null;
+    let abortCtrl = null;
+
+    generateBtn.addEventListener("click", async () => {
+      outputDiv.textContent = ""; // reset
+
+      const imageFile = imageInput.files[0];
+      const prompt = document.getElementById("promptInput").value;
+      if (!imageFile || !prompt) {
+        alert("Please upload an image and enter a prompt.");
+        return;
+      }
+
+      // creating job_id
+      currentJobId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+      abortCtrl = new AbortController();
+
+      // button status
+      generateBtn.disabled = true;
+      cancelBtn.disabled = false;
+
+      const formData = new FormData();
+      formData.append("image", imageFile);
+      formData.append("prompt", prompt);
+      formData.append("job_id", currentJobId);
+
+      try {
+        const response = await fetch("/generate", {
+          method: "POST",
+          body: formData,
+          signal: abortCtrl.signal,
+        });
+        if (!response.body) {
+          outputDiv.textContent = "Streaming not supported!";
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = decoder.decode(value);
+          outputDiv.textContent += chunk;
+          outputDiv.scrollTop = outputDiv.scrollHeight;
+        }
+      } catch (err) {
+        outputDiv.textContent += `\n[Client aborted or error: ${err?.name || err}]`;
+      } finally {
+        // 리셋
+        generateBtn.disabled = false;
+        cancelBtn.disabled = true;
+        currentJobId = null;
+        abortCtrl = null;
+      }
+    });
+
+    cancelBtn.addEventListener("click", async () => {
+      if (!currentJobId) return;
+
+      // awaiting cancel request
+      try {
+        await fetch("/cancel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ job_id: currentJobId }),
+        });
+      } catch (_) {}
+
+      // aborting client fetch
+      try { abortCtrl?.abort(); } catch (_) {}
+      outputDiv.textContent += "\n[Cancelled]\n";
+
+      // resetting button status
+      generateBtn.disabled = false;
+      cancelBtn.disabled = true;
+      currentJobId = null;
+      abortCtrl = null;
+    });
+
+    // updating image preview
+    imageInput.addEventListener("change", () => {
+      const file = imageInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        imagePreview.src = e.target.result;
+        imagePreview.style.display = 'block';
+      };
+      reader.readAsDataURL(file);
+    });
+  </script>
+</body>
+</html>
